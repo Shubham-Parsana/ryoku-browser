@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux-x86_64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install GTK4 and WebKitGTK 6 development libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            libgtk-4-dev \
+            libwebkitgtk-6.0-dev
+
+      - name: Ensure latest stable Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package release archive
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          STAGE="ryoku-browser-${TAG}-linux-x86_64"
+          mkdir -p "dist/${STAGE}"
+          cp target/release/ryoku-browser "dist/${STAGE}/"
+          cp packaging/install.sh "dist/${STAGE}/"
+          cp packaging/dev.ryoku.Browser.desktop "dist/${STAGE}/"
+          cp packaging/ryoku-browser.svg "dist/${STAGE}/"
+          cp packaging/ryoku-browser.matugen.css "dist/${STAGE}/"
+          chmod +x "dist/${STAGE}/ryoku-browser" "dist/${STAGE}/install.sh"
+          tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
+          (cd dist && sha256sum "${STAGE}.tar.gz" > SHA256SUMS.txt)
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt

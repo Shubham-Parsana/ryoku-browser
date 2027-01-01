@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ryoku Browser
+GenericName=Web Browser
+Comment=Minimal Rust + GTK4 + WebKit6 browser themed for Ryoku Shell
+Exec=ryoku-browser
+Icon=dev.ryoku.Browser
+Terminal=false
+Categories=Network;WebBrowser;
+StartupWMClass=dev.ryoku.Browser
+StartupNotify=true

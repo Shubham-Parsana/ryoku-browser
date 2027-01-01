@@ -1,0 +1,37 @@
+# Maintainer: Shubham Parsana <https://github.com/Shubham-Parsana\>
+pkgname=ryoku-browser
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Minimal Rust + GTK4 + WebKit6 browser with live Ryoku Shell theming and built-in ad-blocking"
+arch=('x86_64')
+url="https://github.com/Shubham-Parsana/ryoku-browser"
+license=('MIT')
+depends=('gtk4' 'webkitgtk-6.0')
+makedepends=('cargo')
+optdepends=('matugen: live wallpaper palette sync for Ryoku Shell')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  install -Dm755 "target/release/${pkgname}" "${pkgdir}/usr/bin/${pkgname}"
+  install -Dm644 "packaging/dev.ryoku.Browser.desktop" \
+    "${pkgdir}/usr/share/applications/dev.ryoku.Browser.desktop"
+  install -Dm644 "packaging/ryoku-browser.svg" \
+    "${pkgdir}/usr/share/icons/hicolor/scalable/apps/dev.ryoku.Browser.svg"
+  install -Dm644 "packaging/ryoku-browser.matugen.css" \
+    "${pkgdir}/usr/share/ryoku-browser/ryoku-browser.matugen.css"
+}
