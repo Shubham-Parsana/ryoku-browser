@@ -1,4 +1,7 @@
+mod adblock;
+
 use std::cell::RefCell;
+use adblock::AdBlocker;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -186,6 +189,10 @@ window.ryoku-window button.ryoku-nav-btn:hover {{
 
 window.ryoku-window button.ryoku-nav-btn:disabled {{
   opacity: 0.30;
+}}
+
+window.ryoku-window button.ryoku-nav-btn.ryoku-shield-on {{
+  color: {accent};
 }}
 
 window.ryoku-window entry.ryoku-url-bar {{
@@ -420,6 +427,7 @@ struct BrowserCtx {
     back_btn: Button,
     fwd_btn: Button,
     ucm: UserContentManager,
+    adblocker: AdBlocker,
     window: ApplicationWindow,
 }
 
@@ -814,10 +822,20 @@ fn build_ui(app: &Application) {
     nav_group.append(&fwd_btn);
     nav_group.append(&reload_btn);
 
+    let shield_btn = Button::builder()
+        .icon_name("security-high-symbolic")
+        .tooltip_text("Ryoku Shield: loading filter lists...")
+        .valign(Align::Center)
+        .css_classes(["flat", "ryoku-nav-btn", "ryoku-shield-on"])
+        .build();
+
+    let adblocker = AdBlocker::new(ucm.clone(), shield_btn.clone());
+
     let toolbar = GtkBox::new(Orientation::Horizontal, 8);
     toolbar.add_css_class("ryoku-toolbar");
     toolbar.append(&nav_group);
     toolbar.append(&url_bar);
+    toolbar.append(&shield_btn);
 
     let header = GtkBox::new(Orientation::Vertical, 0);
     header.add_css_class("ryoku-header");
@@ -867,6 +885,7 @@ fn build_ui(app: &Application) {
         back_btn: back_btn.clone(),
         fwd_btn: fwd_btn.clone(),
         ucm,
+        adblocker,
         window: window.clone(),
     };
 
@@ -920,6 +939,18 @@ fn build_ui(app: &Application) {
         }
     });
 
+    let ctx_shield = ctx.clone();
+    shield_btn.connect_clicked(move |_| {
+        let on = ctx_shield.adblocker.toggle();
+        eprintln!("[adblock] Shield {}", if on { "ON" } else { "OFF" });
+        if let Some(wv) = ctx_shield.active_webview() {
+            let is_newtab = wv.uri().map(|u| u.starts_with("ryoku://")).unwrap_or(false);
+            if !is_newtab {
+                wv.reload();
+            }
+        }
+    });
+
     let ctx_new = ctx.clone();
     new_tab_btn.connect_clicked(move |_| {
         ctx_new.open_tab(NEWTAB_URL);
@@ -956,6 +987,10 @@ fn build_ui(app: &Application) {
                 if let Some(wv) = ctx_key.active_webview() {
                     wv.reload();
                 }
+                Propagation::Stop
+            }
+            (true, false, true, Key::u | Key::U) => {
+                ctx_key.adblocker.refresh_lists();
                 Propagation::Stop
             }
             (true, false, false, Key::Tab) => {
