@@ -1,4 +1,5 @@
 mod adblock;
+mod session;
 
 use std::cell::RefCell;
 use adblock::AdBlocker;
@@ -16,7 +17,7 @@ use gtk4::{
     PropagationPhase, ScrolledWindow, Settings as GtkSettings, Stack, StackTransitionType,
 };
 use webkit6::prelude::*;
-use webkit6::{LoadEvent, UserContentManager, WebView};
+use webkit6::{LoadEvent, NetworkSession, PolicyDecisionType, ResponsePolicyDecision, UserContentManager, WebView};
 
 const APP_ID: &str = "dev.ryoku.Browser";
 const NEWTAB_URL: &str = "ryoku://newtab/";
@@ -193,6 +194,30 @@ window.ryoku-window button.ryoku-nav-btn:disabled {{
 
 window.ryoku-window button.ryoku-nav-btn.ryoku-shield-on {{
   color: {accent};
+}}
+
+window.ryoku-window button.ryoku-download-btn {{
+  background-color: {tab_hover};
+  background-image: none;
+  border: 1px solid {hairline};
+  box-shadow: none;
+  outline: none;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  color: {fg};
+  transition: background-color 120ms ease, border-color 120ms ease;
+}}
+
+window.ryoku-window button.ryoku-download-btn.downloading {{
+  border-color: {url_focus};
+  color: {accent};
+}}
+
+window.ryoku-window button.ryoku-download-btn:hover {{
+  background-color: {tab_active};
 }}
 
 window.ryoku-window entry.ryoku-url-bar {{
@@ -426,6 +451,7 @@ struct BrowserCtx {
     progress_bar: ProgressBar,
     back_btn: Button,
     fwd_btn: Button,
+    session: NetworkSession,
     ucm: UserContentManager,
     adblocker: AdBlocker,
     window: ApplicationWindow,
@@ -575,17 +601,31 @@ impl BrowserCtx {
     }
 
     fn open_tab(&self, url: &str) {
+        let webview = WebView::builder()
+            .network_session(&self.session)
+            .user_content_manager(&self.ucm)
+            .vexpand(true)
+            .hexpand(true)
+            .build();
+        self.attach_tab(webview, Some(url));
+    }
+
+    fn open_related_tab(&self, parent: &WebView) -> WebView {
+        let webview = WebView::builder()
+            .related_view(parent)
+            .vexpand(true)
+            .hexpand(true)
+            .build();
+        self.attach_tab(webview, None)
+    }
+
+    fn attach_tab(&self, webview: WebView, initial_url: Option<&str>) -> WebView {
         let id = {
             let mut st = self.state.borrow_mut();
             st.next_id += 1;
             format!("tab-{}", st.next_id)
         };
 
-        let webview = WebView::builder()
-            .user_content_manager(&self.ucm)
-            .vexpand(true)
-            .hexpand(true)
-            .build();
         webview.set_background_color(&RGBA::new(0.0, 0.0, 0.0, 0.0));
 
         let icon = Image::builder()
@@ -715,6 +755,33 @@ impl BrowserCtx {
             false
         });
 
+        // Open target="_blank", middle-clicked links, and OAuth popups in a new tab
+        let ctx_create = self.clone();
+        webview.connect_create(move |parent, _| {
+            let child = ctx_create.open_related_tab(parent);
+            child.upcast()
+        });
+
+        // Allow JS window.close() (e.g. finished OAuth popups) to close the tab
+        let ctx_wv_close = self.clone();
+        let id_wv_close = id.clone();
+        webview.connect_close(move |_| {
+            ctx_wv_close.close_tab(&id_wv_close);
+        });
+
+        // Trigger NetworkSession downloads for files WebKit cannot display inline
+        webview.connect_decide_policy(move |_, decision, decision_type| {
+            if decision_type == PolicyDecisionType::Response {
+                if let Ok(resp) = decision.clone().downcast::<ResponsePolicyDecision>() {
+                    if !resp.is_mime_type_supported() {
+                        decision.download();
+                        return true;
+                    }
+                }
+            }
+            false
+        });
+
         self.tabs_box.append(&pill);
         self.stack.add_named(&webview, Some(&id));
 
@@ -730,7 +797,10 @@ impl BrowserCtx {
         }
 
         self.switch_tab(&id);
-        self.navigate(&webview, url);
+        if let Some(url) = initial_url {
+            self.navigate(&webview, url);
+        }
+        webview
     }
 }
 
@@ -831,6 +901,9 @@ fn build_ui(app: &Application) {
     nav_group.append(&fwd_btn);
     nav_group.append(&reload_btn);
 
+    let (dl_btn, dl_icon, dl_label) = session::create_download_button();
+    let session = session::create_network_session(dl_btn.clone(), dl_icon, dl_label);
+
     let shield_btn = Button::builder()
         .icon_name("security-high-symbolic")
         .tooltip_text("Ryoku Shield: loading filter lists...")
@@ -844,6 +917,7 @@ fn build_ui(app: &Application) {
     toolbar.add_css_class("ryoku-toolbar");
     toolbar.append(&nav_group);
     toolbar.append(&url_bar);
+    toolbar.append(&dl_btn);
     toolbar.append(&shield_btn);
 
     let header = GtkBox::new(Orientation::Vertical, 0);
@@ -893,6 +967,7 @@ fn build_ui(app: &Application) {
         progress_bar,
         back_btn: back_btn.clone(),
         fwd_btn: fwd_btn.clone(),
+        session,
         ucm,
         adblocker,
         window: window.clone(),
