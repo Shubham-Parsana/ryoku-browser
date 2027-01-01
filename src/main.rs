@@ -16,7 +16,7 @@ use gtk4::{
     PropagationPhase, ScrolledWindow, Settings as GtkSettings, Stack, StackTransitionType,
 };
 use webkit6::prelude::*;
-use webkit6::{UserContentManager, WebView};
+use webkit6::{LoadEvent, UserContentManager, WebView};
 
 const APP_ID: &str = "dev.ryoku.Browser";
 const NEWTAB_URL: &str = "ryoku://newtab/";
@@ -671,6 +671,15 @@ impl BrowserCtx {
         webview.connect_uri_notify(move |wv| {
             if ctx_uri.is_active(&id_uri) {
                 ctx_uri.sync_chrome(wv);
+            }
+        });
+
+        let ctx_cosmetic = self.clone();
+        webview.connect_load_changed(move |wv, event| {
+            if matches!(event, LoadEvent::Started | LoadEvent::Committed) {
+                if let Some(uri) = wv.uri() {
+                    ctx_cosmetic.adblocker.apply_cosmetic_for_url(&uri);
+                }
             }
         });
 
